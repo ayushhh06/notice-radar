@@ -221,9 +221,3 @@ bash deploy.sh
 
 ---
 
-## 3-Minute Hackathon Demo Flow
-
-1. **Student Feed & Profile (25s)**: Sign in as `student@noticeradar.app`, set Branch/Year (and followed clubs/classes), and show the urgency-sorted Radar Board.
-2. **Multimodal Extract + Human Review (45s)**: Paste a messy notice or drop a screenshot (*"End-sem exam form due Friday 5 PM"*). Show Bedrock Nova parsing the fields, human verification before finalizing, and `.ics` calendar export.
-3. **Deduplication & Change Alert (45s)**: Paste a differently worded version of the same notice as another student to trigger `"Seen by 2 students"`; demonstrate an admin/rep official notice and room/deadline update alert.
-4. **Ask Radar + AWS Console Verification (45s)**: Ask *"What is the most urgent thing I must do?"*, then show the live **CloudWatch Dashboard**, **DynamoDB tables**, and **EventBridge** reminder pipeline.
