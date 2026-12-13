@@ -33,9 +33,9 @@ Notice:
 MONTHS = {m: i for i, m in enumerate(
     ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
 DATE_RE = re.compile(
-    r"\b(\d{1,2})(?:st|nd|rd|th)?[\s\-/]*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+    r"\b(\d{1,2})(?:st|nd|rd|th)?[\s\-/]*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?['’]?"
     r"(?:[\s,\-/]*(\d{4}))?", re.I)
-TIME_RE = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", re.I)
+TIME_RE = re.compile(r"\b(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)\b", re.I)
 BRANCHES = ["CSE", "CSSE", "IT", "ECE", "EEE", "EE", "ME", "CE", "CSCE", "AIML"]
 KEYWORDS = {
     "exam": ["exam", "mid-sem", "end-sem", "test", "admit card", "hall ticket", "backlog"],
@@ -66,6 +66,13 @@ def now_ist():
     return datetime.now(IST)
 
 
+def _textract_ocr(image_bytes):
+    import boto3
+    resp = boto3.client("textract").detect_document_text(Document={"Bytes": image_bytes})
+    lines = [b["Text"] for b in resp.get("Blocks", []) if b.get("BlockType") == "LINE" and b.get("Text")]
+    return "\n".join(lines).strip()
+
+
 def extract(text, image_bytes=None, image_format="png"):
     """Returns (fields, method) where method is 'bedrock' or 'rules'."""
     fields = None
@@ -77,7 +84,14 @@ def extract(text, image_bytes=None, image_format="png"):
         except Exception as exc:  # noqa: BLE001 - any failure falls back to rules
             print(f"Bedrock extraction failed, using rules: {exc}")
     if fields is None:
-        fields = _rules(text or "")
+        ocr_text = text or ""
+        if not ocr_text and image_bytes and USE_BEDROCK:
+            try:
+                ocr_text = _textract_ocr(image_bytes)
+            except Exception as exc:  # noqa: BLE001
+                print(f"Textract OCR failed: {exc}")
+        fields = _rules(ocr_text)
+        return _normalize(fields, ocr_text), method
     return _normalize(fields, text or ""), method
 
 
@@ -101,29 +115,53 @@ def _bedrock(text, image_bytes, image_format):
     return json.loads(out[start:end + 1])
 
 
-def _rules(text):
-    lower = text.lower()
-    now = now_ist()
-    deadline = None
-    m = DATE_RE.search(text)
-    if m:
+def _pick_deadline(text, now):
+    matches = list(DATE_RE.finditer(text))
+    if not matches:
+        if "tomorrow" in text.lower():
+            d = now + timedelta(days=1)
+            return d.replace(hour=23, minute=59, second=0, microsecond=0).isoformat()
+        return None
+
+    cues = ("on or before", "before", "by", "due", "deadline", "last date", "closes", "till", "until", "submit", "register")
+    best = None
+    best_score = -10**9
+    for m in matches:
         day, month = int(m.group(1)), MONTHS[m.group(2)[:3].lower()]
         year = int(m.group(3)) if m.group(3) else now.year
+        window_after = text[m.end():m.end() + 30]
+        t = TIME_RE.search(window_after) or TIME_RE.search(text[max(0, m.start() - 25):m.end() + 40])
         hour, minute = 23, 59
-        t = TIME_RE.search(text)
         if t:
             hour = int(t.group(1)) % 12 + (12 if t.group(3).lower() == "pm" else 0)
             minute = int(t.group(2) or 0)
         try:
             dt = datetime(year, month, day, hour, minute, tzinfo=IST)
-            if not m.group(3) and dt < now - timedelta(days=1):
-                dt = dt.replace(year=year + 1)
-            deadline = dt.isoformat()
         except ValueError:
-            pass
-    elif "tomorrow" in lower:
-        d = now + timedelta(days=1)
-        deadline = d.replace(hour=23, minute=59, second=0, microsecond=0).isoformat()
+            continue
+        if not m.group(3) and dt < now - timedelta(days=1):
+            dt = dt.replace(year=year + 1)
+
+        ctx_before = text[max(0, m.start() - 40):m.start()].lower()
+        score = 0
+        if any(c in ctx_before for c in cues):
+            score += 50
+        if re.search(r"\bdate\s*:\s*$", ctx_before):
+            score -= 40
+        if dt >= now - timedelta(hours=12):
+            score += 20
+        if t:
+            score += 5
+        if score > best_score:
+            best_score = score
+            best = dt.isoformat()
+    return best
+
+
+def _rules(text):
+    lower = text.lower()
+    now = now_ist()
+    deadline = _pick_deadline(text, now)
 
     category = "general"
     for cat, words in KEYWORDS.items():

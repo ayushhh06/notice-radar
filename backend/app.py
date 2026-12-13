@@ -16,6 +16,7 @@ import reminders
 import store
 
 TOPIC_ARN = os.environ.get("TOPIC_ARN")
+FRONTEND_BUCKET = os.environ.get("FRONTEND_BUCKET")
 HEADERS = {
     "Content-Type": "application/json",
     "Access-Control-Allow-Origin": "*",
@@ -64,7 +65,24 @@ def _user(event):
             "admin": "admin" in str(claims.get("cognito:groups", ""))}
 
 
+def _static(key, content_type):
+    if not FRONTEND_BUCKET:
+        raise HttpError(404, "Not found.")
+    import boto3
+    obj = boto3.client("s3").get_object(Bucket=FRONTEND_BUCKET, Key=key)
+    return {
+        "statusCode": 200,
+        "headers": {"Content-Type": content_type, "Cache-Control": "no-store"},
+        "body": obj["Body"].read().decode("utf-8"),
+    }
+
+
 def _route(event, method, path):
+    if method == "GET" and path in ("/", "/index.html", "/config.js"):
+        return _static(
+            "config.js" if path == "/config.js" else "index.html",
+            "text/javascript; charset=utf-8" if path == "/config.js" else "text/html; charset=utf-8",
+        )
     try:
         body = json.loads(event.get("body") or "{}")
     except json.JSONDecodeError:

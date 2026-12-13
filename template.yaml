@@ -49,7 +49,7 @@ Resources:
   PreSignUpFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Runtime: python3.12
+      Runtime: python3.10
       Handler: index.handler
       InlineCode: |
         def handler(event, context):
@@ -121,7 +121,7 @@ Resources:
     Properties:
       CodeUri: backend/
       Handler: app.handler
-      Runtime: python3.12
+      Runtime: python3.10
       Timeout: 30
       MemorySize: 256
       Environment:
@@ -129,12 +129,14 @@ Resources:
           TABLE_NAME: !Ref NoticesTable
           USERS_TABLE: !Ref UsersTable
           MEDIA_BUCKET: !Ref MediaBucket
+          FRONTEND_BUCKET: !Ref FrontendBucket
           TOPIC_ARN: !Ref ReminderTopic
           MODEL_PARAM: !Ref ModelParameter
       Policies:
         - DynamoDBCrudPolicy: {TableName: !Ref NoticesTable}
         - DynamoDBCrudPolicy: {TableName: !Ref UsersTable}
         - S3CrudPolicy: {BucketName: !Ref MediaBucket}
+        - S3ReadPolicy: {BucketName: !Ref FrontendBucket}
         - SSMParameterReadPolicy: {ParameterName: noticeradar/model-id}
         - Statement:
             - Effect: Allow
@@ -143,7 +145,34 @@ Resources:
             - Effect: Allow
               Action: bedrock:InvokeModel
               Resource: '*'
+            - Effect: Allow
+              Action: textract:DetectDocumentText
+              Resource: '*'
       Events:
+        SiteRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        SiteConfig:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /config.js
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        SiteIndex:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref Api
+            Path: /index.html
+            Method: GET
+            Auth:
+              Authorizer: NONE
         Http:
           Type: HttpApi
           Properties:
@@ -155,7 +184,7 @@ Resources:
           Properties:
             Schedule: rate(30 minutes)
 
-  # ---------- website ----------
+  # ---------- website (private S3 served over HTTPS via API Gateway) ----------
   FrontendBucket:
     Type: AWS::S3::Bucket
     Properties:
@@ -164,48 +193,6 @@ Resources:
         BlockPublicPolicy: true
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
-
-  OriginAccess:
-    Type: AWS::CloudFront::OriginAccessControl
-    Properties:
-      OriginAccessControlConfig:
-        Name: !Sub ${AWS::StackName}-oac
-        OriginAccessControlOriginType: s3
-        SigningBehavior: always
-        SigningProtocol: sigv4
-
-  Distribution:
-    Type: AWS::CloudFront::Distribution
-    Properties:
-      DistributionConfig:
-        Enabled: true
-        DefaultRootObject: index.html
-        HttpVersion: http2
-        PriceClass: PriceClass_200
-        Origins:
-          - Id: site
-            DomainName: !GetAtt FrontendBucket.RegionalDomainName
-            OriginAccessControlId: !GetAtt OriginAccess.Id
-            S3OriginConfig: {OriginAccessIdentity: ''}
-        DefaultCacheBehavior:
-          TargetOriginId: site
-          ViewerProtocolPolicy: redirect-to-https
-          Compress: true
-          CachePolicyId: 4135ea2d-6df8-48f3-a3a3-d0d3a98d5fea # CachingDisabled: always serve the latest build
-
-  FrontendPolicy:
-    Type: AWS::S3::BucketPolicy
-    Properties:
-      Bucket: !Ref FrontendBucket
-      PolicyDocument:
-        Statement:
-          - Effect: Allow
-            Principal: {Service: cloudfront.amazonaws.com}
-            Action: s3:GetObject
-            Resource: !Sub ${FrontendBucket.Arn}/*
-            Condition:
-              StringEquals:
-                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}
 
   # ---------- monitoring ----------
   ErrorAlarm:
@@ -238,7 +225,7 @@ Outputs:
   ApiUrl:
     Value: !Sub https://${Api}.execute-api.${AWS::Region}.amazonaws.com
   SiteUrl:
-    Value: !Sub https://${Distribution.DomainName}
+    Value: !Sub https://${Api}.execute-api.${AWS::Region}.amazonaws.com
   UserPoolId:
     Value: !Ref UserPool
   ClientId:

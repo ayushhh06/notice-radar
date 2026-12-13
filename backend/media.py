@@ -11,7 +11,11 @@ def _client():
     if _s3 is None:
         import boto3
         from botocore.config import Config
-        _s3 = boto3.client("s3", config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}))
+        region = os.environ.get("AWS_REGION")
+        kw = {"region_name": region} if region else {}
+        if region:
+            kw["endpoint_url"] = f"https://s3.{region}.amazonaws.com"
+        _s3 = boto3.client("s3", config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}), **kw)
     return _s3
 
 

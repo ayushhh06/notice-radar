@@ -340,6 +340,7 @@ function reviewCard(n){
       <button class="btn primary" data-act="approve" data-id="${esc(n.id)}">Approve and start reminders</button>
       <button class="btn quiet" data-act="del" data-id="${esc(n.id)}">Discard</button>
     </div>
+    ${n.image_url ? `<details open><summary>Screenshot</summary><a class="shot" href="${esc(n.image_url)}" target="_blank" rel="noopener"><img src="${esc(n.image_url)}" alt="Uploaded notice screenshot" style="max-width:100%;max-height:320px;border-radius:8px;margin-top:6px"></a></details>` : ""}
     ${n.source_text ? `<details><summary>Original text</summary><pre>${esc(n.source_text)}</pre></details>` : ""}
   </div></li>`;
 }
@@ -380,11 +381,28 @@ async function loadNotices(){
   try { notices = (await api("/notices")).notices; render(); }
   catch(e){ setStatus("status", e.message, true); }
 }
+async function ocrImage(dataUrl){
+  if(!window.Tesseract){
+    await new Promise((res, rej) => {
+      const s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+      s.onload = res; s.onerror = () => rej(new Error("Could not load OCR"));
+      document.head.appendChild(s);
+    });
+  }
+  const r = await window.Tesseract.recognize(dataUrl, "eng");
+  return (r?.data?.text || "").trim();
+}
 async function add(){
-  const text = $("text").value.trim();
+  let text = $("text").value.trim();
   if(!text && !image){ setStatus("status", "Paste the notice text or add a screenshot first.", true); return; }
-  $("go").disabled = true; setStatus("status", "Reading the notice…");
+  $("go").disabled = true; setStatus("status", image && !text ? "Reading text from screenshot…" : "Reading the notice…");
   try {
+    if(image && !text){
+      try { text = (await ocrImage(image.dataUrl)).slice(0, 6000); }
+      catch(e){ console.warn("Browser OCR failed:", e); }
+      setStatus("status", "Extracting deadline…");
+    }
     const body = {text, official: $("official").checked};
     if(image){ body.image_b64 = image.b64; body.image_format = image.format; }
     const n = await post("/notices", body);
@@ -402,8 +420,8 @@ function readImage(file){
   if(file.size > 4_000_000){ setStatus("status", "Image is larger than 4 MB. Use a smaller screenshot.", true); return; }
   const r = new FileReader();
   r.onload = () => {
-    const [head, b64] = String(r.result).split(",");
-    image = {b64, format:(head.match(/image\/(\w+)/) || [,"png"])[1]};
+    const dataUrl = String(r.result), [head, b64] = dataUrl.split(",");
+    image = {b64, dataUrl, format:(head.match(/image\/(\w+)/) || [,"png"])[1]};
     $("fileName").textContent = file.name || "Pasted screenshot";
   };
   r.readAsDataURL(file);
