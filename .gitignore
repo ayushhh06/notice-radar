@@ -1,0 +1,7 @@
+local_data/
+local_*.json
+__pycache__/
+.aws-sam/
+samconfig.toml
+.env
+*.pem
